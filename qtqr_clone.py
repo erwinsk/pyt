@@ -5,7 +5,7 @@ Terinspirasi dari aplikasi QtQR.
 
 Fitur Generate:
 - Tipe data: Teks/URL, vCard, WiFi, SMS, Email, Lokasi (Geo)
-- Kustomisasi warna, ukuran, error correction, logo di tengah
+- Kustomisasi warna, ukuran, error correction, logo berbingkai (bawah/tengah)
 - Export PNG/JPG/BMP dan SVG (vektor)
 - Batch generate dari file CSV
 
@@ -34,7 +34,7 @@ from PyQt5.QtCore import Qt, QTimer
 import qrcode
 import qrcode.image.svg
 from qrcode.constants import ERROR_CORRECT_L, ERROR_CORRECT_M, ERROR_CORRECT_Q, ERROR_CORRECT_H
-from PIL import Image
+from PIL import Image, ImageDraw, ImageOps
 
 try:
     import cv2
@@ -126,6 +126,8 @@ class GenerateTab(QWidget):
         self.fill_color = "#000000"
         self.back_color = "#ffffff"
         self.logo_path = None
+        self.logo_bg_color = "#ffffff"
+        self.logo_frame_color = "#000000"
         self.current_qr_image = None
         self.current_data = None
         self._build_ui()
@@ -183,6 +185,24 @@ class GenerateTab(QWidget):
         logo_layout.addWidget(self.logo_btn)
         logo_layout.addWidget(self.logo_clear_btn)
         form_layout.addRow(QLabel("Logo (opsional):"), logo_layout)
+
+        self.logo_pos_combo = QComboBox()
+        self.logo_pos_combo.addItems(["Bawah (QR utuh)", "Tengah (menimpa, level H)"])
+        form_layout.addRow(QLabel("Posisi Logo:"), self.logo_pos_combo)
+
+        self.frame_combo = QComboBox()
+        self.frame_combo.addItems(["Tanpa Bingkai", "Kotak", "Sudut Membulat", "Lingkaran"])
+        self.frame_combo.setCurrentIndex(2)
+        form_layout.addRow(QLabel("Bentuk Bingkai:"), self.frame_combo)
+
+        frame_layout = QHBoxLayout()
+        frame_color_btn = QPushButton("Warna Bingkai")
+        frame_color_btn.clicked.connect(lambda: self.pick_logo_color("logo_frame_color"))
+        bg_color_btn = QPushButton("Latar Logo")
+        bg_color_btn.clicked.connect(lambda: self.pick_logo_color("logo_bg_color"))
+        frame_layout.addWidget(frame_color_btn)
+        frame_layout.addWidget(bg_color_btn)
+        form_layout.addRow(QLabel("Warna Logo:"), frame_layout)
 
         self.generate_btn = QPushButton("Generate QR Code  (Ctrl+G)")
         self.generate_btn.setStyleSheet("font-weight: bold; padding: 8px;")
@@ -369,12 +389,16 @@ class GenerateTab(QWidget):
     def clear_logo(self):
         self.logo_path = None
 
+    def pick_logo_color(self, attr):
+        color = QColorDialog.getColor(QColor(getattr(self, attr)), self, "Pilih Warna")
+        if color.isValid():
+            setattr(self, attr, color.name())
+
     # ---------- QR building ----------
     def _current_error_level(self):
-        level = ERROR_LEVELS[self.error_combo.currentText()]
-        if self.logo_path and level != ERROR_CORRECT_H:
-            level = ERROR_CORRECT_H
-        return level
+        if self.logo_path and self.logo_pos_combo.currentIndex() == 1:
+            return ERROR_CORRECT_H
+        return ERROR_LEVELS[self.error_combo.currentText()]
 
     def _build_qr_image(self, data, image_factory=None):
         qr = qrcode.QRCode(
@@ -390,18 +414,59 @@ class GenerateTab(QWidget):
                                   back_color=self.back_color)
         return qr.make_image(fill_color=self.fill_color, back_color=self.back_color).convert("RGB")
 
+    def _make_badge(self, size):
+        """Logo + latar + bingkai, berukuran maksimal size x size piksel."""
+        logo = Image.open(self.logo_path).convert("RGBA")
+        shape = self.frame_combo.currentIndex()  # 0=tanpa, 1=kotak, 2=membulat, 3=lingkaran
+        if shape == 0:
+            return ImageOps.contain(logo, (size, size), Image.LANCZOS)
+
+        scale = 4  # digambar 4x lalu diperkecil agar tepinya halus
+        big = size * scale
+        badge = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(badge)
+        area = (0, 0, big - 1, big - 1)
+        style = dict(fill=self.logo_bg_color, outline=self.logo_frame_color,
+                     width=max(scale, big // 25))
+        if shape == 1:
+            draw.rectangle(area, **style)
+        elif shape == 2:
+            draw.rounded_rectangle(area, radius=big // 5, **style)
+        else:
+            draw.ellipse(area, **style)
+
+        if shape == 3:
+            # seluruh logo (diagonalnya) harus muat di dalam lingkaran
+            ratio = big * 0.82 / (logo.width ** 2 + logo.height ** 2) ** 0.5
+            box = (max(1, int(logo.width * ratio)), max(1, int(logo.height * ratio)))
+        else:
+            box = (int(big * 0.76), int(big * 0.76))
+        logo = ImageOps.contain(logo, box, Image.LANCZOS)
+        badge.alpha_composite(logo, ((big - logo.width) // 2, (big - logo.height) // 2))
+        return badge.resize((size, size), Image.LANCZOS)
+
     def _apply_logo(self, img):
         if self.logo_path and os.path.exists(self.logo_path):
             try:
-                logo = Image.open(self.logo_path)
                 qr_w, qr_h = img.size
-                logo_size = int(qr_w * 0.22)
-                logo.thumbnail((logo_size, logo_size), Image.LANCZOS)
-                pos = ((qr_w - logo.width) // 2, (qr_h - logo.height) // 2)
-                if logo.mode in ("RGBA", "LA"):
-                    img.paste(logo, pos, logo)
-                else:
-                    img.paste(logo, pos)
+                box = self.box_size_spin.value()
+                # ukuran dihitung dari area QR tanpa border
+                data_w = qr_w - 2 * self.border_spin.value() * box
+                badge = self._make_badge(max(1, int(data_w * 0.24)))
+
+                if self.logo_pos_combo.currentIndex() == 1:  # tengah
+                    pos = ((qr_w - badge.width) // 2, (qr_h - badge.height) // 2)
+                    img.paste(badge, pos, badge)
+                    return img
+
+                # bawah: jaga zona kosong minimal 4 kotak di bawah QR
+                gap = max(0, 4 - self.border_spin.value()) * box
+                canvas = Image.new(
+                    "RGB", (qr_w, qr_h + gap + badge.height + 2 * box), self.back_color
+                )
+                canvas.paste(img, (0, 0))
+                canvas.paste(badge, ((qr_w - badge.width) // 2, qr_h + gap), badge)
+                return canvas
             except Exception as e:
                 QMessageBox.warning(self, "Peringatan", f"Gagal menambahkan logo: {e}")
         return img
@@ -804,6 +869,9 @@ class MainWindow(QMainWindow):
 
 
 def main():
+    # Workaround: Qt (xcb) segfault di QCoreApplication::arguments() saat
+    # menentukan WM_CLASS. Jika RESOURCE_NAME diisi, jalur itu dilewati.
+    os.environ.setdefault("RESOURCE_NAME", "qtqr-clone")
     app = QApplication(sys.argv)
     app.setApplicationName("QtQR Clone")
     window = MainWindow()

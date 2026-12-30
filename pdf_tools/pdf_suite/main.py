@@ -11,10 +11,57 @@ Dependensi dan cache: dialog (ikon ⚙ atau indikator alat di pojok kanan atas).
 Jalankan dengan:
     python main.py
 """
+import multiprocessing
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _restore_library_path():
+    if "LD_LIBRARY_PATH_ORIG" in os.environ:
+        os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
+if getattr(sys, "frozen", False):
+    _fb = Path(getattr(sys, "_MEIPASS", "")) / "flexiblas"
+    if _fb.is_dir():
+        os.environ["FLEXIBLAS_LIBRARY_PATH"] = str(_fb)
+
+
+def _dispatch_bundled_tool(tool_id: str, tool_args):
+    """Jalankan CLI Python yang dibundel (ocrmypdf / recode_pdf) tanpa membuka GUI."""
+    import runpy
+    from contextlib import suppress
+
+    if getattr(sys, "frozen", False):
+        _restore_library_path()
+
+    if tool_id == "ocrmypdf":
+        import ocrmypdf.__main__ as ocr_main
+
+        if sys.platform not in ("win32", "darwin"):
+            with suppress(RuntimeError):
+                multiprocessing.set_start_method("forkserver")
+        sys.argv = ["ocrmypdf"] + list(tool_args)
+        sys.exit(ocr_main.run())
+    if tool_id == "recode_pdf":
+        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+        script = base / "bundled_scripts" / "recode_pdf"
+        sys.argv = [str(script)] + list(tool_args)
+        runpy.run_path(str(script), run_name="__main__")
+        sys.exit(0)
+    sys.stderr.write(f"Unknown bundled tool: {tool_id}\n")
+    sys.exit(2)
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    if len(sys.argv) >= 3 and sys.argv[1] == "--run-tool":
+        _dispatch_bundled_tool(sys.argv[2], sys.argv[3:])
 
 from PyQt5.QtCore import QByteArray, Qt
 from PyQt5.QtGui import QKeySequence

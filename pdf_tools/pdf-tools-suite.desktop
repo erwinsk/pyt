@@ -4,11 +4,11 @@ Version=1.0
 Name=PDF Tools Suite
 Comment=Kompresi PDF & Ekspor PDF ke Gambar
 # Sesuaikan path di bawah ini ke lokasi file hasil compile Anda
-Exec=/usr/bin/pdf-tools-suite
+Exec=/usr/local/bin/pdf-tools-suite
 # Alternatif tanpa compile (jalankan dari venv):
-# Exec=/home/erwin/mrc-env/bin/python /path/ke/pdf_suite/main.py
+# Exec=/home/erwin/build/python/pyt/pdf_tools/.venv/bin/python /home/erwin/build/python/pyt/pdf_tools/pdf_suite/main.py
 # Sesuaikan path ke file gambar/icon jika ada
-Icon=/home/erwin/.local/share/icons/pdfcu.ico
+Icon=/home/erwin/.local/share/icons/pdf-tools-suite.png
 Terminal=false
 Categories=Office;Utility;
 Keywords=pdf;compress;ghostscript;image;convert;

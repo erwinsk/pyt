@@ -103,8 +103,9 @@ class OcrmypdfEngine(Engine):
 
     def _ocr_flags(self, v) -> List[str]:
         a = ["-l", v["languages"].strip() or "eng"]
-        if v["mode"] != "default":
-            a += ["--mode", v["mode"]]
+        mode_flag = {"skip": "--skip-text", "force": "--force-ocr", "redo": "--redo-ocr"}.get(v["mode"])
+        if mode_flag:
+            a.append(mode_flag)
         if v["deskew"]:
             a.append("--deskew")
         if v["rotate"]:
@@ -132,7 +133,9 @@ class OcrmypdfEngine(Engine):
         return a + split_args(v["extra_ocr"])
 
     def _compress_flags(self, v) -> List[str]:
-        a = ["--output-type", v["output_type"], "-O", v["optimize"]]
+        a = ["-O", v["optimize"]]
+        if v["output_type"] != "auto":
+            a = ["--output-type", v["output_type"]] + a
         if v["jpeg_quality"] > 0:
             a += ["--jpeg-quality", str(v["jpeg_quality"])]
         if v["png_quality"] > 0:
@@ -154,7 +157,7 @@ class OcrmypdfEngine(Engine):
         if not two_pass:
             return [base + common + self._ocr_flags(v) + self._compress_flags(v) + [str(src), str(out)]]
         pass1 = base + common + self._ocr_flags(v) + ["--output-type", "pdf", "-O", "0", str(src), str(mid)]
-        pass2 = base + common + ["-l", v["languages"].strip() or "eng", "--mode", "skip"] \
+        pass2 = base + common + ["-l", v["languages"].strip() or "eng", "--skip-text"] \
             + self._compress_flags(v) + [str(mid), str(out)]
         return [pass1, pass2]
 

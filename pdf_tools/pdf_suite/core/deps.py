@@ -96,10 +96,19 @@ def search_places(spec: ToolSpec) -> List[str]:
     return places
 
 
+BUNDLED_TOOLS: Dict[str, str] = {
+    "ocrmypdf": "ocrmypdf",
+    "recode_pdf": "internetarchivepdf.recode",
+}
+
+
 def resolve(spec: ToolSpec, custom_path: Optional[str] = None):
     """Kembalikan (cmd, source) atau None."""
     if custom_path and Path(custom_path).exists():
         return [str(custom_path)], "custom"
+    if getattr(sys, "frozen", False) and spec.id in BUNDLED_TOOLS:
+        if importlib.util.find_spec(BUNDLED_TOOLS[spec.id]):
+            return [sys.executable, "--run-tool", spec.id], "bundled"
     for name in spec.binaries:
         p = shutil.which(name)
         if p:
@@ -155,6 +164,7 @@ def _version(cmd: List[str], args: List[str]) -> str:
 
 SOURCE_LABELS = {
     "custom": "path kustom (Pengaturan)",
+    "bundled": "dibundel bersama aplikasi",
     "path": "PATH",
     "venv": "folder Python aplikasi",
     "user": "folder instalasi pengguna (pip --user / pipx) yang tidak ada di PATH",
@@ -184,7 +194,7 @@ def detect_tool(spec: ToolSpec, settings: Optional[Settings] = None, with_versio
         return st
     st.cmd, st.source = found
     st.found = True
-    st.path = st.cmd[0] if st.source != "module" else " ".join(st.cmd)
+    st.path = st.cmd[0] if st.source not in ("module", "bundled") else " ".join(st.cmd)
     if with_version:
         ver, st.warn = _probe(st.cmd, spec.version_args)
         st.version = ver or ("" if st.warn else "(terdeteksi)")
@@ -218,6 +228,12 @@ def env_for_tools(tools: Dict[str, ToolStatus], base: Optional[dict] = None) -> 
                 extra.append(d)
     if extra:
         env["PATH"] = os.pathsep.join(extra + [env.get("PATH", "")])
+    if getattr(sys, "frozen", False):
+        if "LD_LIBRARY_PATH_ORIG" in env:
+            env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+        env.pop("FLEXIBLAS_LIBRARY_PATH", None)
     return env
 
 
